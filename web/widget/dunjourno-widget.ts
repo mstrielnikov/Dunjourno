@@ -40,13 +40,13 @@ export const DEFAULT_STATE: Readonly<TerrainSceneState> = {
   meshResolution: 4,
 };
 
-export const ZOOM_LIMITS = [0.25, 6.0] as const;
+export const ZOOM_LIMITS = [1.0, 6.0] as const;
 
 export interface OverlayOptions {
   showControls?: boolean;
   showHud?: boolean;
   interactiveCamera?: boolean;
-  /** Camera zoom multiplier relative to auto-fit ViewFit (1.0 = exact fit, 0.25 .. 6.0). */
+  /** Camera zoom multiplier relative to grid-to-grid cover fit (1.0 = full cover, 1.0 .. 6.0). */
   zoom?: number;
   background?: string;
 }
