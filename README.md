@@ -1,250 +1,138 @@
-# Donjourno
+# Dunjourno
 
-**Donjourno** is a high-performance, statically-linked C++23 surface generator designed for creating complex, layered dungeone maps. It uses an architecture of layer which provides composition API through variadic template `Pipeline` that allows for type-safe, compile-time composition of generation layers with lazy evaluation.
+**Dunjourno** is a procedural terrain generator and isometric 3D renderer targeting both native desktop (C++23 + Raylib) and embeddable WebAssembly widgets (Emscripten/WebGL + TypeScript). It uses a strictly layered architecture where pure C++23 terrain generation (`core`) and isometric tessellation/projection math (`geometry`) stay completely free of Raylib/GPU dependencies and are verified by headless unit tests.
 
-## Architecture: The Layered Approach
+## Workspace & Layered Architecture
 
-The project is built on three core pillars that enable highly flexible map generation:
+```text
+Dunjourno/
+├── Makefile                    # Global orchestrator (gui, wasm, run, test, serve, setup-wasm)
+├── engine/                     # Layered C++23 engine
+│   ├── include/dunjourno/
+│   │   ├── core/               # Grid, GridView, Pipeline, TerrainState, ViewSettings, generators/*
+│   │   ├── geometry/           # Vec2/Vec3/Rgba8, IsoProjection, ViewFit, TerrainMesh
+│   │   ├── render/             # TerrainRenderer (off-screen RenderTexture2D: fitted & interactive modes)
+│   │   ├── ui/                 # ControlPanel (Raygui overlay) & Hud
+│   │   ├── app/                # Platform-agnostic App (dirty tracking, camera & external bridge)
+│   │   └── platform/           # GPU & VRAM diagnostics
+│   ├── src/                    # Multi-TU static library (libdunjourno.a per platform)
+│   ├── targets/
+│   │   ├── native/             # Desktop loop driver (build/bin/Dunjourno-gui)
+│   │   └── wasm/               # Modular ES6 Emscripten exports (createDunjourno)
+│   └── tests/                  # Headless C++23 unit tests (links core + geometry only)
+└── web/                        # TypeScript widget SDK, standalone demo & Bun dev server
+    ├── widget/                 # DunjournoWidget wrapper (ResizeObserver, HiDPI, Shadow-DOM safe)
+    ├── demo/                   # Interactive HTML/TS showcase
+    └── tools/                  # Bun static server
+```
 
-### 1. The Grid (Data)
+### Layer Responsibilities
 
-The `Grid` is the central data structure representing the map. Each `Cell` contains:
+1. **`core` (Pure C++23, no Raylib)**:
+   - `Grid` & `GridView`: Cache-friendly flat `std::vector<Cell>` storage with C++23 `std::expected` factory and range views.
+   - `TerrainState` vs `ViewSettings`: Separates terrain generation inputs (`grid_size`, `terrain_coverage`, `peak_height`, `erosion_drops_k`, `forest_density`, `seed`) from presentation parameters (`time_of_day`, `mesh_resolution`) so sun/tessellation updates never re-run hydraulic erosion.
+   - Variadic compile-time `Pipeline<Layers...>` constrained by the `GeneratorLayer` concept.
+2. **`geometry` (Pure C++23, no Raylib)**:
+   - `IsoProjection`: 2:1 isometric projection + `unproject()` inverse for cell picking.
+   - `ViewFit` (`fit_bounds`): Uniform world-to-viewport auto-fitting math that centers and scales any grid size (`32`–`256`) to any container size, serving both frozen widget mode and the baseline framing for interactive pan/zoom.
+   - `build_terrain_mesh`: Sub-grid bilinear tessellation, `std::bit_cast` erosion roughness micro-jitter, 3D surface-normal Lambertian sun shading, and CCW screen-space winding normalization.
+3. **`render` & `ui` (Raylib / Raygui)**:
+   - `TerrainRenderer`: Bakes triangles into an off-screen `RenderTexture2D` (1:1 pixel-snapped in auto-fit widget mode, or world-space cached for 60 FPS `Camera2D` pan/zoom) and blits in a single draw call.
+   - `ControlPanel` & `Hud`: Screen-space overlays isolating float slider proxies from the data model.
 
-- `height`: Normalized elevation (0.0 to 1.0).
-- `forest_mask`: Probability or density mask for vegetation.
-- `terrain`: Visual representation (`Grass`, `Mountain`, `Tree`, `Water`).
+---
 
-### 2. Generator Layers (Logic)
+## Generation Pipeline
 
-A **Layer** is any struct that satisfies the `GeneratorLayer` concept. This requires two methods:
+The terrain is generated through a multi-stage pipeline executed in order:
 
-- `apply(Grid& grid)`: Performs the transformation.
-- `get_name()`: Returns a string identifier for debugging/logging.
+```
+HybridTerrain → ForestMask → ForestPlacement → TerrainTexture
+```
 
-### 3. Static Pipeline (Composition)
+### 1. Hybrid Terrain Generation
 
-The `Pipeline` is a variadic template that composes multiple layers. It uses C++17 fold expressions and `std::apply` to iterate over layers at compile-time, ensuring zero-cost abstraction and short-circuiting error handling.
+A coverage-controlled terrain layer combining a **noise-based allocation mask** with **Newtonian hydraulic erosion** (following [SimpleErosion](https://github.com/weigert/SimpleErosion)). Mountain regions emerge in organic shapes determined by the coverage percentage, while remaining terrain stays flat and walkable.
 
-## Generation Formulas
+#### Phase 1 — Noise-Based Coverage Mask
 
-Each layer uses specific mathematical models to transform the grid:
+A low-frequency 4-octave `fbm_2d` field ($s _ {\text{mask}} = 0.015$) allocates the top `coverage%` of cells to the mountain pool:
 
-### Landscape Generation
+$$m(x, y) = \text{fbm} _ 2(x \cdot s _ {\text{mask}}, y \cdot s _ {\text{mask}}), \quad \tau = \text{sorted}[N _ {\text{total}} - N _ {\text{target}}]$$
 
-Uses a radial sine-wave distance field to create organic, island-like or cave-like formations.
-$$height = \text{clamp}(0.5 + 0.5 \cdot \sin(\text{distance} + \text{frequency}), 0, 1)$$
-where `distance` is the normalized Euclidean distance from the center of the grid.
+#### Phase 2 — Heightmap Within Coverage Mask
 
-### Mountain Ridge Generation
+A 6-octave fBm heightmap is generated inside the mask with smooth edge blending ($\Delta _ {\text{blend}} = 0.05$):
 
-Creates a prominent mountain ridge using a continuous sine wave for the spine and radial falloff for the sides. The base formula for height is:
+$$h(x, y) = H _ {\text{peak}} \cdot \text{clamp}\left(\text{fbm} _ 2(x \cdot s, y \cdot s) \cdot 1.3 - 0.15,\enspace 0,\enspace 1\right) \cdot \text{clamp}\left(\frac{m(x, y) - \tau}{\Delta _ {\text{blend}}},\enspace 0,\enspace 1\right)$$
 
-$$\text{height} = \text{clamp}(H_{peak} \cdot \cos^P\left(\frac{d}{\Delta x}\pi\right) + \text{noise}, 0, 1)$$
+#### Phase 3 — Newtonian Droplet Erosion
 
-Where:
+Water droplets spawn inside mask cells and follow surface-normal acceleration, friction damping, unified equilibrium erosion/deposition, and evaporation:
 
-- $H_{peak}$ is the maximum `peak_height` (e.g., 3.0).
-- $P$ is the `falloff_power` (e.g., 2.5), controlling the steepness of the slope.
-- $\Delta x$ is the `noise_amplitude` (e.g., 8.0), determining the width of the ridge.
-- $\text{noise}$ is Perlin noise applied along the ridge for natural waviness.
-- $d$ is the shortest distance from a cell to the central spine.
+$$\vec{s} \mathrel{+}= \frac{\Delta t \cdot \hat{n} _ {xz}}{V \cdot \rho}, \quad C _ {\max} = V \cdot |\vec{s}| \cdot \max(h _ {\text{old}} - h _ {\text{new}},\enspace 0)$$
 
-This creates a central "spine" of high elevation that tapers off sharply, simulating a real mountain range.
+$$S \mathrel{+}= \Delta t \cdot D \cdot (C _ {\max} - S), \quad h(p) \mathrel{-}= \Delta t \cdot V \cdot D \cdot (C _ {\max} - S)$$
 
-### Forest Masking
+### 2. Forest Mask & Placement
 
-Calculates where trees _could_ grow based on elevation. It uses a non-linear decay curve controlled by a steepness parameter.
+`ForestMaskGenerator` computes an elevation fertility mask, and `ForestPlacementGenerator` plants trees deterministically from `TerrainState::seed` where `random() < mask × density`.
 
-$$
-\text{forestmask} =
-\begin{cases}
-    0.5 & \text{if } height > limit \\
-    \text{clamp}(1.0 - (\frac{height}{limit})^{steepness}, 0, 1) & \text{otherwise}
-\end{cases}
-$$
+### 3. Terrain Texturing
 
-Where:
+`TerrainTextureGenerator` uses relative height thresholds and central-difference slope steepness to assign snow, grey cliff rock, highland rock/grass, forest canopy, grass, and dirt colours.
 
-- `limit`: The height threshold where the primary forest ends.
-- `steepness`: Power exponent ($1.0$ is linear, $>1.0$ is faster decay/clearer valleys, $<1.0$ is slower decay).
+---
 
-### Gaussian Seeding
+## Building & Running
 
-A localized strategy for creating high-density groves at specific coordinates. This layer refines the existing `forestmask` by multiplying it with a multivariate Gaussian distribution.
+Requires Clang 18+ (`libc++` for C++23 `<expected>` and `<format>`) for native builds, Emscripten for WebAssembly, and Bun for bundling/serving the TypeScript widget.
 
-$$\text{weight} = \sum_{s \in seeds} s.amp \cdot \exp\left(-\left(\frac{(x - s.x)^2}{2 \cdot s.sx^2} + \frac{(y - s.y)^2}{2 \cdot s.sy^2}\right)\right)$$
-
-$$\text{forestmask} = \text{clamp}(\text{forestmask} \cdot \text{weight}, 0, 1)$$
-
-### Forest Planting
-
-A stochastic layer that transforms the mask into actual tree placements using a noise-based probability check.
-
-$$\text{istree} = \text{random}(0, 1) < (\text{forestmask} \cdot \text{density})$$
-
-## Usage
-
-### Building
-
-The project uses a recursive Make system. You can build the entire project or specific targets. It requires a Clang toolchain (LLVM 18+) or higher for native builds, and Emscripten (https://github.com/emscripten-core/emscripten) for WebAssembly build.
-
-**Native Targets:**
+**Headless Unit Tests (no GPU or window required):**
 
 ```bash
-make clean
-make cli   # Builds bin/Donjourno-cli
-make gui   # Builds bin/Donjourno-gui
-make       # Builds both cli and gui
+make test
 ```
 
-**WebAssembly Target:**
+**Native Desktop GUI:**
 
 ```bash
-make setup-wasm # Bootstraps the local Emscripten sandbox and Python 3.11
-make wasm       # Builds the WebAssembly app to build-wasm/
+make gui
+make run # Runs ./build/bin/Dunjourno-gui
 ```
 
-### Running
-
-**Native:**
+**WebAssembly Widget & Demo:**
 
 ```bash
-make run            # Runs the GUI app
-./bin/Donjourno-cli # Runs the CLI app
+make setup-wasm # Bootstraps .toolchain/{python,emsdk,raylib-src}
+make wasm       # Builds build/wasm/{dunjourno.js, dunjourno.wasm, dunjourno-widget.js, demo.js, index.html}
+make serve      # Serves build/wasm/ at http://localhost:8080
 ```
 
-**Web:**
+## Embedding `DunjournoWidget` in TypeScript / HTML
 
-```bash
-make serve # Starts a local Bun server on port 8080 to host the Wasm build
+```ts
+import { DunjournoWidget } from "./dunjourno-widget.js";
+
+const widget = await DunjournoWidget.mount(document.getElementById("terrain")!, {
+  width: 820,
+  height: 520,
+  interactiveCamera: true, // drag pan + wheel zoom around auto-fit ViewFit
+  zoom: 1.0,
+  initialState: { gridSize: 128, terrainCoverage: 0.30, seed: 42 },
+});
+
+widget.setState({ timeOfDay: 16.25, meshResolution: 6 });
+widget.zoomIn();          // 1.25× (or widget.zoomOut(), widget.setZoom(2.0), widget.resetCamera())
+widget.regenerate();      // Generates a new terrain seed
 ```
 
-## Example Composition
+## Example Output
 
-```cpp
-auto pipeline = Pipeline(
-    RippleTerrainGenerator{5.0f},                       // Create landmass
-    ForestMaskGenerator{0.6f, 2.0f},                    // Create fertility mask (limit, steepness)
-    GaussianForestSeeder{ {20, 100, 15.0, 15.0, 1.8} }, // Add specific groves
-    ForestPlacementGenerator{0.5f}                      // Stochastic planting
-);
-pipeline.execute(grid);
-```
+![Scene rendering](./demo/image1.png)
 
-## Example GUI mode output
+![Scene rendering](./demo/image2.png)
 
-![Scene rendering](./demo/image.png)
+![Scene rendering](./demo/image3.png)
 
-## Example CLI mode output
-
-```
---- Executing Static Pipeline ---
-[WORK] RippleTerrainGenerator creating base landmass...
-Layer RippleTerrainGenerator executed successfully
-[WORK] ForestMaskGeneratorSteep calculating fertile areas...
-Layer ForestMaskGeneratorSteep executed successfully
-[WORK] GaussianForestSeeder clusters applying...
-Layer GaussianClustering executed successfully
-[WORK] ForestPlacementGenerator planting trees stochastically...
-Layer ForestPlacementGenerator executed successfully
-.............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-.............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-.............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-..............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-..............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-..............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-..............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^..................................................
-..............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^...................................................
-...............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^...................................................
-...............^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^...................................................
-................^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^....................................................
-................^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^....................................................
-.................^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^.....................................................
-..................^^^^^^^^^^^^^^^^^^^^^^^^^^^^......................................................
-...................^^^^^^^^^^^^^^^^^^^^^^^^^^.......................................................
-....................^^^^^^^^^^^^^^^^^^^^^^^^........................................................
-.....................^^^^^^^^^^^^^^^^^^^^^^.........................................................
-.......................^^^^^^^^^^^^^^^^^^...........................................................
-...........................^^^^^^^^^^...............................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-....................................................................................................
-...........Y........................................................................................
-....................................................................................................
-....................................................................................................
-.........................................................................................^^^^^^^^^^^
-......................................................................................^^^^^^^^^^^^^^
-....................................................................................^^^^^^^^^^^^^^^^
-..................................................................................^^^^^^^^^^^^^^^^^^
-.................................................................................^^^^^^^^^^^^^^^^^^^
-................................................................................^^^^^^^^^^^^^^^^^^^^
-...............................................................................^^^^^^^^^^^^^^^^^^^^^
-...............................................................................^^^^^^^^^^^^^^^^^^^^^
-..............................................................................^^^^^^^^^^^^^^^^^^^^^^
-..............................................................................^^^^^^^^^^^^^^^^^^^^^^
-..............Y........Y.....................................................^^^^^^^^^^^^^^^^^^^^^^^
-.............................................................................^^^^^^^^^^^^^^^^^^^^^^^
-.............................................................................^^^^^^^^^^^^^^^^^^^^^^^
-.............................................................................^^^^^^^^^^^^^^^^^^^^^^^
-............................................................................^^^^^^^^^^^^^^^^^^^^^^^^
-..........Y.................................................................^^^^^^^^^^^^^^^^^^^^^^^^
-............................................................................^^^^^^^^^^^^^^^^^^^^^^^^
-.............Y...............Y..............................................^^^^^^^^^^^^^^^^^^^^^^^^
-............................................................................^^^^^^^^^^^^^^^^^^^^^^^^
-.........Y..................................................................^^^^^^^^^^^^^^^^^^^^^^^^
-.............................Y..............................................^^^^^^^^^^^^^^^^^^^^^^^^
-....................Y.....Y.................................................^^^^^^^^^^^^^^^^^^^^^^^^
-.............................................................................^^^^^^^^^^^^^^^^^^^^^^^
-......Y.Y..........Y...............Y.........................................^^^^^^^^^^^^^^^^^^^^^^^
-.........Y..........Y.........Y..............................................^^^^^^^^^^^^^^^^^^^^^^^
-..............Y..............................................................^^^^^^^^^^^^^^^^^^^^^^^
-...............Y.Y............................Y...............................^^^^^^^^^^^^^^^^^^^^^^
-.Y........Y........Y...Y.Y..Y.........Y.......................................^^^^^^^^^^^^^^^^^^^^^^
-..............Y......Y...YY..Y................................................^^^^^^^^^^^^^^^^^^^^^^
-..Y.............YY..Y...Y........Y................Y............................^^^^^^^^^^^^^^^^^^^^^
-......Y.Y..Y.....................Y...Y......Y...................................^^^^^^^^^^^^^^^^^^^^
-.....Y......Y................Y....Y......Y.......................................^^^^^^^^^^^^^^^^^^^
-..Y...Y....Y.Y.........YY.....Y.Y.YY..............................................^^^^^^^^^^^^^^^^^^
-...Y..Y........Y.........Y..Y...YY...Y.............................................^^^^^^^^^^^^^^^^^
-...........Y..Y...Y.YY.Y.Y...................Y......................................^^^^^^^^^^^^^^^^
-...Y.Y..Y.YYYY.Y.Y.Y.YY..YY.YY...........Y........Y....................................^^^^^^^^^^^^^
-........Y.Y.Y...YYY.YY.Y......Y...Y..Y..............Y.....................................^^^^^^^^^.
-........Y.......Y..Y......YY..Y...YY...YY...........................................................
-Y...........Y.....Y..YYYY...Y........Y.Y............................................................
-...Y..Y.....YY..Y..YYY.YY...........Y...............................................................
-.Y...........Y..Y...Y...YYY.....Y..Y.Y..Y...........................................................
-Y......Y..Y.YY.Y.............Y.....Y................................................................
-........YY.Y.Y.Y..Y...Y.YY...Y..Y..Y.................Y...Y..........................................
-..Y...YY..Y....Y.......Y..YY......Y......Y..........................................................
-......YY.Y.....Y.YYY........Y.Y.Y.Y.YYY........Y....................................................
-......Y....Y...YY..Y.YY.YYY.......Y.Y.Y..Y..........................................................
-.......Y..Y.....YYY.Y.....Y..Y......Y..Y...........Y................................................
-.....YY....Y....Y.......YY...Y...Y.......Y...Y......................................................
-.......Y.....Y....YY....Y.Y..Y..YY........Y.........................................................
-......Y.....Y.Y...........Y....Y....................................................................
-Y...Y............Y...Y...Y.Y.................YY........Y............................................
-.....Y..................Y..Y.....Y..................................................................
-..............Y....Y......YY........................................................................
-...Y.Y.........Y..Y.................................................................................
-..Y.....Y...Y........Y.Y..YYY.............Y.........................................................
-```
+![Scene rendering](./demo/image4.png)
