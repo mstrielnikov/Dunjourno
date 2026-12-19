@@ -13,15 +13,14 @@ namespace dunjourno {
 
 namespace {
 
-constexpr float kMinZoom    = 1.0f; ///< 1.0 = whole terrain fills viewport edge-to-edge (no void)
-constexpr float kMaxZoom    = 6.0f;
+constexpr float kMinZoom = 1.0f; ///< 1.0 = whole terrain fills viewport edge-to-edge (no void)
+constexpr float kMaxZoom = 6.0f;
 
 int to_device_pixels(int logical, float ratio) noexcept {
     return std::max(1, static_cast<int>(std::lround(static_cast<float>(logical) * ratio)));
 }
 
 uint32_t advance_seed(uint32_t current) noexcept {
-    // xorshift32 step so each click produces a distinct non-zero seed.
     uint32_t x = (current == 0U) ? 0x6D2B79F5U : current;
     x ^= x << 13U;
     x ^= x >> 17U;
@@ -50,23 +49,35 @@ void App::set_view_settings(float time_of_day, int mesh_resolution) {
     view_.mesh_resolution = std::clamp(mesh_resolution, 1, 64);
 }
 
+void App::set_biome_preset(core::BiomePreset preset) {
+    set_theme(core::BiomeTheme::from_preset(preset));
+}
+
+void App::set_theme(const core::BiomeTheme& theme) {
+    const core::BiomeTheme clean = theme.sanitized();
+    if (!theme_.approx_equals(clean)) {
+        theme_ = clean;
+        theme_dirty_ = true;
+    }
+}
+
+bool App::set_material_pack_rgba(const uint8_t* rgba, int width, int height,
+                                 float blend, float tile_scale) {
+    return renderer_.set_material_pack_rgba(rgba, width, height, blend, tile_scale);
+}
+
+void App::clear_material_pack() {
+    renderer_.clear_material_pack();
+}
+
 void App::set_camera_mode(bool interactive) {
     if (options_.interactive_camera == interactive) return;
     options_.interactive_camera = interactive;
     dragging_scene_ = false;
-    baked_viewport_ = {};
-    world_baked_ = false;
 }
 
 void App::set_zoom(float zoom) {
-    const float clamped = std::clamp(zoom, kMinZoom, kMaxZoom);
-    if (std::abs(clamped - user_zoom_) < 1e-4f) return;
-    const bool was_camera = uses_camera_pass();
-    user_zoom_ = clamped;
-    if (was_camera != uses_camera_pass()) {
-        baked_viewport_ = {};
-        world_baked_ = false;
-    }
+    user_zoom_ = std::clamp(zoom, kMinZoom, kMaxZoom);
 }
 
 void App::zoom_by(float factor) {
@@ -78,17 +89,6 @@ void App::zoom_by(float factor) {
 void App::reset_camera() {
     pan_ = { 0.0f, 0.0f };
     user_zoom_ = 1.0f;
-    if (!options_.interactive_camera) {
-        baked_viewport_ = {};
-        world_baked_ = false;
-    }
-}
-
-bool App::uses_camera_pass() const noexcept {
-    return options_.interactive_camera ||
-           std::abs(user_zoom_ - 1.0f) > 1e-3f ||
-           std::abs(pan_.x) > 1e-3f ||
-           std::abs(pan_.y) > 1e-3f;
 }
 
 void App::resize(int width, int height, float pixel_ratio) {
@@ -98,14 +98,11 @@ void App::resize(int width, int height, float pixel_ratio) {
     if (w != GetScreenWidth() || h != GetScreenHeight()) {
         SetWindowSize(w, h);
     }
-    baked_viewport_ = {};
 }
 
 void App::set_overlays(bool show_controls, bool show_hud) {
-    if (options_.show_controls == show_controls && options_.show_hud == show_hud) return;
     options_.show_controls = show_controls;
     options_.show_hud = show_hud;
-    baked_viewport_ = {};
 }
 
 void App::set_background(Color color) {
@@ -121,6 +118,13 @@ bool App::init(const char* title, int width, int height, const AppOptions& optio
     if (!IsWindowReady()) return false;
 
     gpu_name_ = platform::get_gpu_name();
+    if (!renderer_.init()) {
+        std::cerr << "Failed to initialize GPU terrain shaders\n";
+        CloseWindow();
+        return false;
+    }
+
+    theme_dirty_ = true;
     rebuild_grid();
     return true;
 }
@@ -131,12 +135,29 @@ void App::shutdown() {
 }
 
 void App::frame() {
-    // 1. Update data, mesh, and off-screen texture outside BeginDrawing() when dirty.
-    if (!grid_ || !state_.approx_equals(last_state_)) {
+    // 1. Sync dirty data: grid -> surface VBO -> trees -> live shader uniforms.
+    const bool grid_dirty = !grid_ || !state_.approx_equals(last_state_);
+    if (grid_dirty) {
         rebuild_grid();
     }
-    if (!view_.approx_equals(last_view_)) {
-        rebuild_mesh();
+
+    if (view_.mesh_resolution != last_view_.mesh_resolution) {
+        rebuild_surface();
+    }
+
+    if (theme_dirty_ || !theme_.approx_equals(last_theme_)) {
+        const bool placement_changed = grid_dirty || theme_.tree_placement_differs(last_theme_);
+        renderer_.set_theme(theme_);
+        if (placement_changed && grid_) {
+            rebuild_trees();
+        }
+        last_theme_ = theme_;
+        theme_dirty_ = false;
+    }
+
+    if (std::abs(view_.time_of_day - last_view_.time_of_day) >= 1e-3f) {
+        renderer_.set_atmosphere(geometry::SunAtmosphere::from_time_of_day(view_.time_of_day));
+        last_view_.time_of_day = view_.time_of_day;
     }
 
     const geometry::Viewport viewport = scene_viewport();
@@ -145,29 +166,13 @@ void App::frame() {
     if (options_.interactive_camera) {
         update_camera(fit);
     }
-    // Clamp pan to the terrain's rectangular cover bounds: axes that fit stay
-    // centered; zoomed or overflowing axes drag smoothly up to the terrain edges
-    // without ever revealing empty background.
     pan_ = geometry::clamp_bounds_pan(pan_, cover_bounds_, viewport, fit, user_zoom_);
 
-    const bool use_camera = uses_camera_pass();
-    if (use_camera) {
-        if (!world_baked_ && !mesh_.triangles.empty()) {
-            renderer_.upload_world(mesh_, std::max(1.0f, fit.scale * 3.0f));
-            world_baked_ = true;
-            baked_viewport_ = {};
-        }
-    } else if (!(viewport == baked_viewport_) && fit.valid()) {
-        renderer_.upload_fitted(mesh_, fit);
-        baked_viewport_ = viewport;
-        world_baked_ = false;
-    }
-
-    // 2. Render frame.
+    // 2. Render frame live on GPU at native 1:1 HiDPI resolution.
     BeginDrawing();
         ClearBackground(options_.background);
 
-        if (use_camera && fit.valid()) {
+        if (fit.valid()) {
             const Camera2D cam{
                 .offset   = { fit.screen_center.x, fit.screen_center.y },
                 .target   = { fit.world_center.x + pan_.x, fit.world_center.y + pan_.y },
@@ -175,8 +180,6 @@ void App::frame() {
                 .zoom     = std::max(1e-4f, fit.scale * user_zoom_)
             };
             renderer_.draw_camera(cam);
-        } else {
-            renderer_.draw_fitted();
         }
 
         if (options_.show_hud) {
@@ -184,7 +187,7 @@ void App::frame() {
         }
         if (options_.show_controls) {
             const ui::PanelActions actions = panel_.draw(
-                state_, view_, user_zoom_, options_.interactive_camera
+                state_, view_, theme_, user_zoom_, options_.interactive_camera
             );
             if (actions.new_seed_requested) regenerate(0U);
             if (actions.reset_view) reset_camera();
@@ -205,9 +208,7 @@ void App::rebuild_grid() {
     }
     grid_view_ = grid_->view();
 
-    // Compute the exact rectangular footprint covered by the tilted 2.5D terrain.
-    // Along the bottom edge (y = gh - 1), residual elevation lifts vertices upward,
-    // so pull max.y up by that lift to guarantee zero empty sliver along the bottom.
+    // Exact rectangular cover footprint of the tilted 2.5D terrain (accounting for bottom lift).
     const size_t gw = grid_view_.width();
     const size_t gh = grid_view_.height();
     float max_bottom_h = 0.0f;
@@ -224,19 +225,22 @@ void App::rebuild_grid() {
     cover_bounds_.add({ br.x, std::max(tl.y + 1.0f, br.y - lift_px) });
 
     last_state_ = state_;
-    last_view_ = { .time_of_day = -1.0f, .mesh_resolution = -1 }; // Force mesh rebuild
+    last_view_.mesh_resolution = -1; // Force surface VBO rebuild
+    rebuild_surface();
+    rebuild_trees();
+    renderer_.set_atmosphere(geometry::SunAtmosphere::from_time_of_day(view_.time_of_day));
+    last_view_.time_of_day = view_.time_of_day;
 }
 
-void App::rebuild_mesh() {
-    mesh_ = geometry::build_terrain_mesh(
-        grid_view_,
-        projection_,
-        geometry::Lighting::from_time_of_day(view_.time_of_day),
-        view_.mesh_resolution
-    );
-    last_view_ = view_;
-    baked_viewport_ = {};
-    world_baked_ = false;
+void App::rebuild_surface() {
+    surface_ = geometry::build_terrain_surface(grid_view_, projection_, view_.mesh_resolution);
+    renderer_.upload_surface(surface_);
+    last_view_.mesh_resolution = view_.mesh_resolution;
+}
+
+void App::rebuild_trees() {
+    trees_ = core::generate_trees(grid_view_, state_, theme_);
+    renderer_.upload_trees(trees_, projection_, grid_view_.width(), grid_view_.height());
 }
 
 void App::update_camera(const geometry::ViewFit& fit) {

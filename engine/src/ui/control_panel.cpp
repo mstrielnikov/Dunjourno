@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include <raygui.h>
 
@@ -12,7 +13,7 @@ namespace {
 constexpr int   kRowStep  = 35;
 constexpr int   kLabelX   = 15;
 constexpr int   kSliderX  = 105;
-constexpr int   kSliderW  = 155.0f;
+constexpr float kSliderW  = 155.0f;
 constexpr float kSliderH  = 24.0f;
 constexpr int   kFontSize = 16;
 
@@ -20,7 +21,7 @@ void slider_row(int panel_x, int& y, const char* label, const char* value_text,
                 float* value, float min_v, float max_v) {
     DrawText(label, panel_x + kLabelX, y, kFontSize, RAYWHITE);
     GuiSliderBar(
-        { static_cast<float>(panel_x + kSliderX), static_cast<float>(y - 4), static_cast<float>(kSliderW), kSliderH },
+        { static_cast<float>(panel_x + kSliderX), static_cast<float>(y - 4), kSliderW, kSliderH },
         "", value_text, value, min_v, max_v
     );
     y += kRowStep;
@@ -29,7 +30,7 @@ void slider_row(int panel_x, int& y, const char* label, const char* value_text,
 } // namespace
 
 Rectangle ControlPanel::bounds(bool interactive_camera) const {
-    const int height = interactive_camera ? 365 : 300;
+    const int height = interactive_camera ? 402 : 337;
     return {
         static_cast<float>(GetScreenWidth() - kWidth - kMargin),
         static_cast<float>(kTop),
@@ -44,6 +45,7 @@ bool ControlPanel::contains(Vector2 point, bool interactive_camera) const {
 
 PanelActions ControlPanel::draw(core::TerrainState& state,
                                 core::ViewSettings& view,
+                                core::BiomeTheme& theme,
                                 float& user_zoom,
                                 bool interactive_camera) {
     PanelActions actions{};
@@ -66,6 +68,15 @@ PanelActions ControlPanel::draw(core::TerrainState& state,
     GuiSetStyle(DEFAULT, TEXT_COLOR_NORMAL, ColorToInt(RAYWHITE));
 
     int y = static_cast<int>(rect.y) + 15;
+
+    // Compact Biome Preset cycle button.
+    const std::string biome_label = std::string("Biome: ") + std::string(core::biome_preset_name(theme.preset));
+    if (GuiButton({ static_cast<float>(x + 15), static_cast<float>(y - 2), 250.0f, 26.0f }, biome_label.c_str())) {
+        const int cur = static_cast<int>(theme.preset);
+        const int next = (cur >= 0 && cur < core::kBiomePresetCount) ? ((cur + 1) % core::kBiomePresetCount) : 0;
+        theme = core::BiomeTheme::from_preset(static_cast<core::BiomePreset>(next));
+    }
+    y += 37;
 
     if (interactive_camera) {
         slider_row(x, y, "Zoom", TextFormat("%.2fx", user_zoom), &user_zoom, 1.0f, 6.0f);

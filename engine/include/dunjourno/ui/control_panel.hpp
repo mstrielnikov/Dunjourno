@@ -2,14 +2,15 @@
 
 #include <raylib.h>
 
+#include "dunjourno/core/biome_theme.hpp"
 #include "dunjourno/core/terrain_state.hpp"
 
 namespace dunjourno::ui {
 
 struct PanelActions {
-    bool terrain_committed = false; ///< Expensive terrain params committed (button or mouse release)
+    bool terrain_committed  = false; ///< Expensive terrain params committed (button or mouse release)
     bool new_seed_requested = false; ///< "Generate Terrain" button clicked (advance seed)
-    bool reset_view = false;        ///< "Reset View" button clicked
+    bool reset_view         = false; ///< "Reset View" button clicked
 };
 
 /**
@@ -17,7 +18,7 @@ struct PanelActions {
  *
  * Isolates float slider proxies here so `core::TerrainState` keeps clean integer
  * types. Defers expensive hydraulic erosion commits until mouse-button release
- * while allowing live lighting, tessellation, and zoom updates.
+ * while allowing live lighting, biome preset, tessellation, and zoom updates.
  */
 class ControlPanel {
 public:
@@ -30,6 +31,7 @@ public:
 
     PanelActions draw(core::TerrainState& state,
                       core::ViewSettings& view,
+                      core::BiomeTheme& theme,
                       float& user_zoom,
                       bool interactive_camera);
 

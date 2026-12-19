@@ -3,13 +3,16 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <raylib.h>
 
+#include "dunjourno/core/biome_theme.hpp"
 #include "dunjourno/core/grid.hpp"
 #include "dunjourno/core/terrain_state.hpp"
+#include "dunjourno/core/tree.hpp"
 #include "dunjourno/geometry/iso_projection.hpp"
-#include "dunjourno/geometry/terrain_mesh.hpp"
+#include "dunjourno/geometry/terrain_surface.hpp"
 #include "dunjourno/geometry/view_fit.hpp"
 #include "dunjourno/render/terrain_renderer.hpp"
 #include "dunjourno/ui/control_panel.hpp"
@@ -28,8 +31,8 @@ struct AppOptions {
 /**
  * @brief Platform-agnostic application core.
  *
- * Owns procedural terrain state, mesh tessellation, RenderTexture caching,
- * optional camera pan/zoom relative to auto-fit bounds, and debug UI overlays.
+ * Owns procedural terrain state, biome themes, GPU surface & forest rendering,
+ * bounded edge-to-edge camera pan/zoom, and debug UI overlays.
  */
 class App {
 public:
@@ -46,6 +49,19 @@ public:
 
     /// Updates presentation settings (sun time-of-day and sub-grid tessellation).
     void set_view_settings(float time_of_day, int mesh_resolution);
+
+    /// Selects one of the 6 built-in biome presets.
+    void set_biome_preset(core::BiomePreset preset);
+
+    /// Applies a custom BiomeTheme (colours, thresholds, foliage palette).
+    void set_theme(const core::BiomeTheme& theme);
+
+    /// T3 texture pack hook: binds a custom 3x2 tileable material atlas (RGBA8).
+    bool set_material_pack_rgba(const uint8_t* rgba, int width, int height,
+                                float blend = 0.85f, float tile_scale = 0.28f);
+
+    /// Reverts to pure procedural T2 splatting.
+    void clear_material_pack();
 
     /// Switches between frozen auto-fit widget mode (false) and interactive pan/zoom (true).
     void set_camera_mode(bool interactive);
@@ -67,11 +83,12 @@ public:
 
     bool  interactive_camera() const noexcept { return options_.interactive_camera; }
     float zoom()               const noexcept { return user_zoom_; }
+    const core::BiomeTheme& theme() const noexcept { return theme_; }
 
 private:
-    bool uses_camera_pass() const noexcept;
     void rebuild_grid();
-    void rebuild_mesh();
+    void rebuild_surface();
+    void rebuild_trees();
     void update_camera(const geometry::ViewFit& fit);
     geometry::Viewport scene_viewport() const;
 
@@ -83,12 +100,14 @@ private:
     core::TerrainState last_state_;
     core::ViewSettings view_;
     core::ViewSettings last_view_{ .time_of_day = -1.0f, .mesh_resolution = -1 };
+    core::BiomeTheme   theme_      = core::BiomeTheme::from_preset(core::BiomePreset::Alpine);
+    core::BiomeTheme   last_theme_ = core::BiomeTheme::from_preset(core::BiomePreset::Alpine);
+    bool               theme_dirty_ = true;
 
     geometry::IsoProjection projection_{};
     geometry::Bounds2 cover_bounds_{}; ///< Safe interior rectangle of the terrain (no empty edges)
-    geometry::TerrainMesh mesh_;
-    geometry::Viewport baked_viewport_{};
-    bool world_baked_ = false;
+    geometry::TerrainSurface surface_{};
+    std::vector<core::TreeInstance> trees_;
 
     // Interactive camera state relative to ViewFit (pan = {0,0}, user_zoom = 1 => exact ViewFit).
     geometry::Vec2 pan_{ 0.0f, 0.0f };
