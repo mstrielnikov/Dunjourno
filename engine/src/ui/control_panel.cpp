@@ -68,7 +68,7 @@ PanelActions ControlPanel::draw(core::TerrainState& state,
     int y = static_cast<int>(rect.y) + 15;
 
     if (interactive_camera) {
-        slider_row(x, y, "Zoom", TextFormat("%.2fx", user_zoom), &user_zoom, 0.25f, 6.0f);
+        slider_row(x, y, "Zoom", TextFormat("%.2fx", user_zoom), &user_zoom, 1.0f, 6.0f);
     }
 
     slider_row(x, y, "Time of Day", TextFormat("%.1fh", view.time_of_day), &view.time_of_day, 6.0f, 18.0f);

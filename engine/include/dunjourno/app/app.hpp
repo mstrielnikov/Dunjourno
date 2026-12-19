@@ -50,7 +50,7 @@ public:
     /// Switches between frozen auto-fit widget mode (false) and interactive pan/zoom (true).
     void set_camera_mode(bool interactive);
 
-    /// Sets camera zoom relative to auto-fit ViewFit (1.0 = exact fit, range 0.25 .. 6.0).
+    /// Sets camera zoom relative to full-scene ViewFit (1.0 = whole scene fits, range 1.0 .. 6.0).
     void set_zoom(float zoom);
 
     /// Multiplies current camera zoom by `factor` (e.g. 1.25 to zoom in, 0.8 to zoom out).
@@ -85,6 +85,7 @@ private:
     core::ViewSettings last_view_{ .time_of_day = -1.0f, .mesh_resolution = -1 };
 
     geometry::IsoProjection projection_{};
+    geometry::Bounds2 cover_bounds_{}; ///< Safe interior rectangle of the terrain (no empty edges)
     geometry::TerrainMesh mesh_;
     geometry::Viewport baked_viewport_{};
     bool world_baked_ = false;

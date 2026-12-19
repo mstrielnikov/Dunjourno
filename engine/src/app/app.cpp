@@ -13,11 +13,8 @@ namespace dunjourno {
 
 namespace {
 
-constexpr float kFitPadding    = 16.0f;
-constexpr float kPanelGap      = 12.0f;
-constexpr float kMinSceneWidth = 240.0f;
-constexpr float kMinZoom       = 0.25f;
-constexpr float kMaxZoom       = 6.0f;
+constexpr float kMinZoom    = 1.0f; ///< 1.0 = whole terrain fills viewport edge-to-edge (no void)
+constexpr float kMaxZoom    = 6.0f;
 
 int to_device_pixels(int logical, float ratio) noexcept {
     return std::max(1, static_cast<int>(std::lround(static_cast<float>(logical) * ratio)));
@@ -143,17 +140,20 @@ void App::frame() {
     }
 
     const geometry::Viewport viewport = scene_viewport();
-    const float padding = kFitPadding * options_.pixel_ratio;
-    const geometry::ViewFit fit = geometry::fit_bounds(mesh_.bounds, viewport, padding);
+    const geometry::ViewFit fit = geometry::fit_cover(cover_bounds_, viewport);
 
     if (options_.interactive_camera) {
         update_camera(fit);
     }
+    // Clamp pan to the terrain's rectangular cover bounds: axes that fit stay
+    // centered; zoomed or overflowing axes drag smoothly up to the terrain edges
+    // without ever revealing empty background.
+    pan_ = geometry::clamp_bounds_pan(pan_, cover_bounds_, viewport, fit, user_zoom_);
 
     const bool use_camera = uses_camera_pass();
     if (use_camera) {
         if (!world_baked_ && !mesh_.triangles.empty()) {
-            renderer_.upload_world(mesh_, std::max(1.0f, fit.scale * 2.0f));
+            renderer_.upload_world(mesh_, std::max(1.0f, fit.scale * 3.0f));
             world_baked_ = true;
             baked_viewport_ = {};
         }
@@ -205,6 +205,24 @@ void App::rebuild_grid() {
     }
     grid_view_ = grid_->view();
 
+    // Compute the exact rectangular footprint covered by the tilted 2.5D terrain.
+    // Along the bottom edge (y = gh - 1), residual elevation lifts vertices upward,
+    // so pull max.y up by that lift to guarantee zero empty sliver along the bottom.
+    const size_t gw = grid_view_.width();
+    const size_t gh = grid_view_.height();
+    float max_bottom_h = 0.0f;
+    for (size_t x = 0; x < gw; ++x) {
+        max_bottom_h = std::max(max_bottom_h, grid_view_(x, gh - 1).height);
+    }
+    const geometry::Vec2 tl = projection_.project(0.0f, 0.0f, 0.0f);
+    const geometry::Vec2 br = projection_.project(
+        static_cast<float>(gw - 1), static_cast<float>(gh - 1), 0.0f
+    );
+    const float lift_px = max_bottom_h * projection_.height_scale;
+    cover_bounds_ = {};
+    cover_bounds_.add({ tl.x, tl.y });
+    cover_bounds_.add({ br.x, std::max(tl.y + 1.0f, br.y - lift_px) });
+
     last_state_ = state_;
     last_view_ = { .time_of_day = -1.0f, .mesh_resolution = -1 }; // Force mesh rebuild
 }
@@ -243,7 +261,20 @@ void App::update_camera(const geometry::ViewFit& fit) {
 
     const float wheel = GetMouseWheelMove();
     if (wheel != 0.0f && !over_ui) {
+        const float old_scale = std::max(1e-4f, fit.scale * user_zoom_);
+        const geometry::Vec2 rel{ mouse.x - fit.screen_center.x, mouse.y - fit.screen_center.y };
+        const geometry::Vec2 world_under_mouse{
+            fit.world_center.x + pan_.x + rel.x / old_scale,
+            fit.world_center.y + pan_.y + rel.y / old_scale
+        };
+
         zoom_by(std::pow(1.12f, wheel));
+
+        const float new_scale = std::max(1e-4f, fit.scale * user_zoom_);
+        pan_ = {
+            world_under_mouse.x - rel.x / new_scale - fit.world_center.x,
+            world_under_mouse.y - rel.y / new_scale - fit.world_center.y
+        };
     }
 
     if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD)) {
@@ -258,17 +289,12 @@ void App::update_camera(const geometry::ViewFit& fit) {
 }
 
 geometry::Viewport App::scene_viewport() const {
-    const float screen_w = static_cast<float>(GetScreenWidth());
-    const float screen_h = static_cast<float>(GetScreenHeight());
-    const float top = options_.show_hud ? static_cast<float>(ui::kHudHeight) : 0.0f;
-
-    float right = screen_w;
-    if (options_.show_controls) {
-        right = panel_.bounds(options_.interactive_camera).x - kPanelGap;
-        if (right < kMinSceneWidth) right = screen_w;
-    }
-
-    return { 0.0f, top, right, std::max(0.0f, screen_h - top) };
+    return {
+        0.0f,
+        0.0f,
+        static_cast<float>(GetScreenWidth()),
+        static_cast<float>(GetScreenHeight())
+    };
 }
 
 } // namespace dunjourno
