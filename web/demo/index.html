@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dunjourno — Procedural Terrain Widget</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #12141a;
+      --panel: #1b1e27;
+      --border: #2c3140;
+      --text: #e6e9ef;
+      --muted: #939aa9;
+      --accent: #f0b45a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      font: 14px/1.45 system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header { max-width: 1260px; margin: 0 auto 20px; }
+    h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; color: var(--accent); }
+    header p { margin: 0; color: var(--muted); }
+    main {
+      max-width: 1260px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      gap: 22px;
+      align-items: start;
+    }
+    @media (max-width: 920px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .section + .section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .control { margin-bottom: 10px; }
+    .row { display: flex; justify-content: space-between; margin-bottom: 3px; font-size: 13px; }
+    output { color: var(--accent); font-variant-numeric: tabular-nums; }
+    input[type="range"], select { width: 100%; }
+    select, button {
+      background: #242936;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    .btn-row { display: flex; gap: 8px; margin-top: 8px; }
+    .btn-row button { flex: 1; }
+    .checks { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
+    .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .stage-wrap { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+    #terrain-widget {
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    .status { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Dunjourno — Procedural Terrain Widget</h1>
+    <p>Embeddable C++23 + Raylib WebAssembly terrain generator &amp; isometric renderer driven from TypeScript.</p>
+  </header>
+  <main>
+    <form id="controls" class="card">
+      <div class="section">
+        <h2>Terrain Generation</h2>
+        <div class="control">
+          <div class="row"><span>Grid size</span><output data-for="gridSize"></output></div>
+          <input type="range" name="gridSize" min="32" max="256" step="8">
+        </div>
+        <div class="control">
+          <div class="row"><span>Mountain coverage</span><output data-for="terrainCoverage"></output></div>
+          <input type="range" name="terrainCoverage" min="0.05" max="1.00" step="0.01">
+        </div>
+        <div class="control">
+          <div class="row"><span>Peak height</span><output data-for="peakHeight"></output></div>
+          <input type="range" name="peakHeight" min="1.0" max="8.0" step="0.1">
+        </div>
+        <div class="control">
+          <div class="row"><span>Erosion droplets (k)</span><output data-for="erosionDropsK"></output></div>
+          <input type="range" name="erosionDropsK" min="10" max="200" step="5">
+        </div>
+        <div class="control">
+          <div class="row"><span>Forest density</span><output data-for="forestDensity"></output></div>
+          <input type="range" name="forestDensity" min="0.00" max="1.00" step="0.02">
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-regenerate">New Terrain Seed</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>Lighting &amp; Tessellation</h2>
+        <div class="control">
+          <div class="row"><span>Time of day</span><output data-for="timeOfDay"></output></div>
+          <input type="range" name="timeOfDay" min="6.0" max="18.0" step="0.25">
+        </div>
+        <div class="control">
+          <div class="row"><span>Subdiv resolution</span><output data-for="meshResolution"></output></div>
+          <input type="range" name="meshResolution" min="1" max="32" step="1">
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>Widget &amp; Camera</h2>
+        <div class="control">
+          <div class="row"><span>Zoom</span><output id="zoom-out">1.00×</output></div>
+          <input type="range" id="zoom-slider" min="0.25" max="6.0" step="0.05" value="1.0">
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-zoom-out">− Zoom Out</button>
+          <button type="button" id="btn-zoom-in">+ Zoom In</button>
+          <button type="button" id="btn-reset-cam">Reset</button>
+        </div>
+        <div class="control" style="margin-top: 10px;">
+          <div class="row"><span>Widget size</span></div>
+          <select id="size-preset">
+            <option value="600x380">Compact (600 × 380)</option>
+            <option value="820x520" selected>Standard (820 × 520)</option>
+            <option value="960x600">Wide (960 × 600)</option>
+          </select>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="opt-camera" checked> Interactive pan / wheel zoom</label>
+          <label><input type="checkbox" id="opt-hud"> In-canvas diagnostic HUD</label>
+          <label><input type="checkbox" id="opt-controls"> In-canvas Raygui panel</label>
+        </div>
+      </div>
+    </form>
+
+    <section class="stage-wrap">
+      <div id="terrain-widget" data-width="820" data-height="520"></div>
+      <div id="status" class="status">Loading WebAssembly terrain engine…</div>
+    </section>
+  </main>
+  <script type="module" src="./demo.js"></script>
+</body>
+</html>

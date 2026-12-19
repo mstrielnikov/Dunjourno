@@ -1,14 +1,44 @@
-# Build sandbox (bootstrapped via `make setup-wasm`)
-.toolchain
-vcpkg
-vcpkg_installed
-emsdk
-python
-raylib-src
+# ── Build outputs (C++ native, WebAssembly & TS bundles) ──
+/build/
+/bin/
+/build-*/
+/build-wasm/
 
-# Build artifacts
-bin/
-build/
-build-wasm/
 *.o
+*.obj
+*.d
+*.gch
+*.pch
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.app
+*.pdb
+*.dwo
+compile_commands.json
+
+# ── Bootstrapped toolchains & SDKs (make setup-wasm / local SDKs) ──
+/.toolchain/
+/emsdk/
+/python/
+/raylib-src/
+/vcpkg/
+/vcpkg_installed/
 *.tar.gz
+
+# ── TypeScript / Bun / Node ──────────────────────
+node_modules/
+*.tsbuildinfo
+
+# ── Caches, editor & temporary files ─────────────
+.cache/
+.DS_Store
+*.tmp
+*.log
+*.bak
+*.swp

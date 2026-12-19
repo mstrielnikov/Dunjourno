@@ -1,54 +1,64 @@
-# Master Makefile for Donjourno Recursive Build System
-# ──────────────────────────────────────────────────
+# Dunjourno — Multi-Language Workspace Makefile
+# ──────────────────────────────────────────────────────────────────────────────
+# Layout:
+#   engine/     Layered C++23 procedural terrain generator & isometric renderer
+#               (core -> geometry -> render / ui -> app -> targets/{native,wasm})
+#   web/        TypeScript DunjournoWidget SDK, interactive demo & Bun server
+#   demo/       Reference screenshots
+#   .toolchain/ Local bootstrapped SDKs (python 3.11, emsdk, raylib-src, vcpkg)
+#   build/      All compiled/bundled build outputs
+#
 # Targets:
-#   make cli        Build native CLI (LLVM C++23)
-#   make gui        Build native GUI (LLVM C++23 + Raylib)
-#   make wasm       Build WebAssembly (Emscripten + Raylib)
-#   make run        Run native GUI
-#   make serve      Build & serve WebAssembly via Bun
-#   make clean      Remove build artifacts
-#   make setup-wasm Bootstrap EMSDK + Python sandbox
+#   make gui         Build native desktop GUI           → build/bin/Dunjourno-gui
+#   make wasm        Build Wasm engine + TS widget/demo → build/wasm/
+#   make run         Build & run native desktop GUI
+#   make test        Run headless C++23 unit tests (core + geometry, no GPU needed)
+#   make serve       Build & serve web widget demo      (http://localhost:8080)
+#   make setup-wasm  Bootstrap .toolchain/{python,emsdk,raylib-src}
+#   make clean       Remove build artifacts
 
-all: gui
+.DEFAULT_GOAL := gui
 
 gui:
-	$(MAKE) -C apps/gui
+	$(MAKE) -C engine native
 
 wasm:
-	$(MAKE) -C apps/wasm
-
-# ── Run ──────────────────────────────────────────
+	$(MAKE) -C engine wasm
+	$(MAKE) -C web
 
 run: gui
-	@./bin/Donjourno-gui
+	@./build/bin/Dunjourno-gui
+
+test:
+	@$(MAKE) --no-print-directory -C engine test
 
 serve: wasm
-	@echo "Serving at http://localhost:8080"
-	@bun run tools/serve.ts
+	@$(MAKE) --no-print-directory -C web serve
 
-# ── Wasm Toolchain Bootstrap ─────────────────────
-
+# Fetch standalone Python 3.11 BEFORE running emsdk so emsdk.py (which uses
+# Python 3.10+ `match` syntax) works even on hosts with older system python3.
 setup-wasm:
-	@echo "=== Setting up EMSDK sandbox ==="
-	@test -d emsdk || git clone https://github.com/emscripten-core/emsdk.git emsdk
-	@cd emsdk && ./emsdk install latest && ./emsdk activate latest
-	@echo "=== Fetching standalone Python 3.11 ==="
-	@test -d python || ( \
-		curl -sL https://github.com/indygreg/python-build-standalone/releases/download/20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz | tar xz && \
-		ln -sf python3.11 python/bin/python3 \
+	@mkdir -p .toolchain
+	@echo "=== Fetching standalone Python 3.11 (.toolchain/python) ==="
+	@test -d .toolchain/python || ( \
+		curl -sL https://github.com/indygreg/python-build-standalone/releases/download/20240415/cpython-3.11.9+20240415-x86_64-unknown-linux-gnu-install_only.tar.gz | tar xz -C .toolchain && \
+		ln -sf python3.11 .toolchain/python/bin/python3 \
 	)
-	@echo "=== Fetching Raylib source ==="
-	@test -d raylib-src || git clone --depth 1 https://github.com/raysan5/raylib.git raylib-src
-	@echo "Done. Run 'make wasm' to build."
-
-# ── Clean ────────────────────────────────────────
+	@echo "=== Setting up EMSDK sandbox (.toolchain/emsdk) ==="
+	@test -d .toolchain/emsdk || git clone https://github.com/emscripten-core/emsdk.git .toolchain/emsdk
+	@export EMSDK_PYTHON="$(abspath .toolchain/python/bin/python3.11)" && \
+		export PATH="$(abspath .toolchain/python/bin):$$PATH" && \
+		cd .toolchain/emsdk && ./emsdk install latest && ./emsdk activate latest
+	@echo "=== Fetching Raylib source (.toolchain/raylib-src) ==="
+	@test -d .toolchain/raylib-src || git clone --depth 1 https://github.com/raysan5/raylib.git .toolchain/raylib-src
+	@echo "Done. Run 'make wasm' or 'make serve'."
 
 clean:
-	$(MAKE) -C apps/gui clean
-	$(MAKE) -C apps/wasm clean 2>/dev/null || true
-	rm -rf bin build
+	$(MAKE) -C engine clean
+	$(MAKE) -C web clean
+	rm -rf build
 
 clean-all: clean
-	$(MAKE) -C apps/wasm clean-all 2>/dev/null || true
+	$(MAKE) -C engine clean-all
 
-.PHONY: all gui wasm run serve setup-wasm clean clean-all
+.PHONY: gui wasm run test serve setup-wasm clean clean-all
