@@ -178,27 +178,6 @@ struct HybridTerrainGenerator {
             }
         }
 
-        // Phase 3.5: Edge falloff — iterative halve-and-floor at borders
-        {
-            const int min_dim = std::min(w, h);
-            const int margin = (min_dim < 128) ? 1 : 2;
-            constexpr float Q = 20.0f;
-
-            for (int y = 0; y < h; ++y) {
-                for (int x = 0; x < w; ++x) {
-                    const int dist = std::min({ x, w - 1 - x, y, h - 1 - y });
-                    if (dist <= margin) {
-                        const int steps = margin - dist;
-                        float h_val = heightmap[static_cast<size_t>(y * w + x)];
-                        for (int s = 0; s < steps; ++s) {
-                            h_val = std::floor(h_val * Q) / (2.0f * Q);
-                        }
-                        heightmap[static_cast<size_t>(y * w + x)] = h_val;
-                    }
-                }
-            }
-        }
-
         // Phase 4: Write back to grid + classify
         float max_erosion = 0.01f;
         for (float e : erosion_map) max_erosion = std::max(max_erosion, e);

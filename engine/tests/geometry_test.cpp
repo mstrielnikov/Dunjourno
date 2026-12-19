@@ -7,18 +7,31 @@
 using namespace dunjourno;
 
 TEST(projection_round_trips) {
-    const geometry::IsoProjection proj{};
-    const geometry::Vec2 screen = proj.project(14.5f, 9.25f, 1.8f);
-    const geometry::Vec2 cell   = proj.unproject(screen, 1.8f);
-    CHECK_NEAR(cell.x, 14.5f, 1e-4f);
-    CHECK_NEAR(cell.y, 9.25f, 1e-4f);
+    const geometry::IsoProjection tilted{};
+    const geometry::Vec2 s1 = tilted.project(14.5f, 9.25f, 1.8f);
+    const geometry::Vec2 c1 = tilted.unproject(s1, 1.8f);
+    CHECK_NEAR(c1.x, 14.5f, 1e-4f);
+    CHECK_NEAR(c1.y, 9.25f, 1e-4f);
+
+    geometry::IsoProjection iso{};
+    iso.mode = geometry::ProjectionMode::Isometric;
+    const geometry::Vec2 s2 = iso.project(14.5f, 9.25f, 1.8f);
+    const geometry::Vec2 c2 = iso.unproject(s2, 1.8f);
+    CHECK_NEAR(c2.x, 14.5f, 1e-4f);
+    CHECK_NEAR(c2.y, 9.25f, 1e-4f);
 }
 
-TEST(projection_matches_classic_2_to_1_iso) {
-    const geometry::IsoProjection proj{};
-    const geometry::Vec2 s = proj.project(3.0f, 1.0f, 0.5f);
-    CHECK_NEAR(s.x, (3.0f - 1.0f) * 32.0f, 1e-4f);
-    CHECK_NEAR(s.y, (3.0f + 1.0f) * 16.0f - 0.5f * 80.0f, 1e-4f);
+TEST(projection_matches_tilted_25d_and_classic_iso) {
+    const geometry::IsoProjection tilted{};
+    const geometry::Vec2 st = tilted.project(3.0f, 2.0f, 0.5f);
+    CHECK_NEAR(st.x, 3.0f * 32.0f, 1e-4f);
+    CHECK_NEAR(st.y, 2.0f * 20.0f - 0.5f * 80.0f, 1e-4f);
+
+    geometry::IsoProjection iso{};
+    iso.mode = geometry::ProjectionMode::Isometric;
+    const geometry::Vec2 si = iso.project(3.0f, 1.0f, 0.5f);
+    CHECK_NEAR(si.x, (3.0f - 1.0f) * 32.0f, 1e-4f);
+    CHECK_NEAR(si.y, (3.0f + 1.0f) * 16.0f - 0.5f * 80.0f, 1e-4f);
 }
 
 TEST(mesh_triangle_count_and_ccw_winding) {
