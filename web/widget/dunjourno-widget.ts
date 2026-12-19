@@ -1,10 +1,11 @@
 // Minimal zero-dependency WebAssembly canvas controller for Dunjourno.
 // Designed for thin reactive hosts (vanilla TS, SolidJS signals, Alpine.js)
-// while Wasm performs all procedural generation, tessellation, and rendering.
+// while Wasm performs all procedural generation, GPU splatting, and tree rendering.
 //
-//   const widget = await DunjournoWidget.mount(el, { initialState: { terrainCoverage: 0.35 } });
-//   widget.setState({ timeOfDay: 16.5, meshResolution: 8 });
-//   widget.regenerate();
+//   const widget = await DunjournoWidget.mount(el, { biome: "alpine" });
+//   widget.setState({ timeOfDay: 16.5, forestDensity: 0.65 });
+//   widget.setBiome("autumn");
+//   widget.setTheme({ base: "alpine", snowLine: 0.52, rock: "#5a606c" });
 
 export interface TerrainSceneState {
   gridSize: number;        // cells per side (32 .. 256)
@@ -16,6 +17,206 @@ export interface TerrainSceneState {
   timeOfDay: number;       // sun angle in hours (6.0 .. 18.0)
   meshResolution: number;  // tessellation subdivisions per cell (1 .. 64)
 }
+
+export type BiomePreset = "alpine" | "temperate" | "arid" | "tundra" | "autumn" | "volcanic";
+
+export const BIOME_PRESETS: readonly BiomePreset[] = [
+  "alpine",
+  "temperate",
+  "arid",
+  "tundra",
+  "autumn",
+  "volcanic",
+] as const;
+
+export interface BiomeTheme {
+  // 6 terrain surface colours (#rrggbb)
+  meadow: string;
+  forestFloor: string;
+  dirt: string;
+  highland: string;
+  rock: string;
+  snow: string;
+  // 5 foliage & bark colours (#rrggbb)
+  coniferDark: string;
+  coniferLight: string;
+  broadleafDark: string;
+  broadleafLight: string;
+  trunkColor: string;
+  // Atmospheric haze colour (#rrggbb)
+  hazeColor: string;
+  // Elevation, slope & surface detail parameters
+  snowLine: number;
+  snowSlopeMax: number;
+  cliffSlope: number;
+  highlandLine: number;
+  treeline: number;
+  strataStrength: number;
+  microGrain: number;
+  hazeStrength: number;
+  coniferRatio: number;
+  snowCapAmount: number;
+}
+
+export const BIOME_THEMES: Readonly<Record<BiomePreset, Readonly<BiomeTheme>>> = {
+  alpine: {
+    meadow: "#568442",
+    forestFloor: "#34522c",
+    dirt: "#7c664e",
+    highland: "#747c52",
+    rock: "#6c7178",
+    snow: "#ecf1f8",
+    coniferDark: "#163826",
+    coniferLight: "#3a6842",
+    broadleafDark: "#2a5428",
+    broadleafLight: "#629042",
+    trunkColor: "#523c2c",
+    hazeColor: "#aac2de",
+    snowLine: 0.66,
+    snowSlopeMax: 0.34,
+    cliffSlope: 0.23,
+    highlandLine: 0.36,
+    treeline: 0.62,
+    strataStrength: 0.45,
+    microGrain: 0.24,
+    hazeStrength: 0.14,
+    coniferRatio: 0.74,
+    snowCapAmount: 0.85,
+  },
+  temperate: {
+    meadow: "#669448",
+    forestFloor: "#3e5c2e",
+    dirt: "#866c4e",
+    highland: "#7e8a4e",
+    rock: "#76746e",
+    snow: "#eef0f4",
+    coniferDark: "#1c4228",
+    coniferLight: "#427240",
+    broadleafDark: "#2e5e28",
+    broadleafLight: "#76a248",
+    trunkColor: "#58422e",
+    hazeColor: "#b8cee0",
+    snowLine: 0.84,
+    snowSlopeMax: 0.26,
+    cliffSlope: 0.26,
+    highlandLine: 0.44,
+    treeline: 0.72,
+    strataStrength: 0.32,
+    microGrain: 0.22,
+    hazeStrength: 0.12,
+    coniferRatio: 0.32,
+    snowCapAmount: 0.45,
+  },
+  arid: {
+    meadow: "#bc9866",
+    forestFloor: "#927e54",
+    dirt: "#a8724c",
+    highland: "#b27e56",
+    rock: "#94563c",
+    snow: "#d8be9c",
+    coniferDark: "#36482a",
+    coniferLight: "#5e7042",
+    broadleafDark: "#4e582e",
+    broadleafLight: "#7c8248",
+    trunkColor: "#604a38",
+    hazeColor: "#e0c29e",
+    snowLine: 0.96,
+    snowSlopeMax: 0.22,
+    cliffSlope: 0.18,
+    highlandLine: 0.32,
+    treeline: 0.48,
+    strataStrength: 0.82,
+    microGrain: 0.30,
+    hazeStrength: 0.18,
+    coniferRatio: 0.60,
+    snowCapAmount: 0.0,
+  },
+  tundra: {
+    meadow: "#7e845c",
+    forestFloor: "#545c44",
+    dirt: "#665e52",
+    highland: "#888670",
+    rock: "#545c66",
+    snow: "#e8f0fa",
+    coniferDark: "#18302a",
+    coniferLight: "#38564a",
+    broadleafDark: "#545834",
+    broadleafLight: "#88844a",
+    trunkColor: "#4a4038",
+    hazeColor: "#b4c6dc",
+    snowLine: 0.46,
+    snowSlopeMax: 0.42,
+    cliffSlope: 0.22,
+    highlandLine: 0.26,
+    treeline: 0.48,
+    strataStrength: 0.40,
+    microGrain: 0.28,
+    hazeStrength: 0.18,
+    coniferRatio: 0.88,
+    snowCapAmount: 1.0,
+  },
+  autumn: {
+    meadow: "#868a44",
+    forestFloor: "#6a482c",
+    dirt: "#7a5e44",
+    highland: "#947648",
+    rock: "#66686e",
+    snow: "#eef0f6",
+    coniferDark: "#183a26",
+    coniferLight: "#38603a",
+    broadleafDark: "#98361c",
+    broadleafLight: "#e0942a",
+    trunkColor: "#4e382a",
+    hazeColor: "#d4c0b0",
+    snowLine: 0.74,
+    snowSlopeMax: 0.30,
+    cliffSlope: 0.24,
+    highlandLine: 0.38,
+    treeline: 0.66,
+    strataStrength: 0.42,
+    microGrain: 0.26,
+    hazeStrength: 0.15,
+    coniferRatio: 0.28,
+    snowCapAmount: 0.60,
+  },
+  volcanic: {
+    meadow: "#4c4e48",
+    forestFloor: "#363c32",
+    dirt: "#5e4638",
+    highland: "#544c48",
+    rock: "#34343a",
+    snow: "#9c948a",
+    coniferDark: "#1c2c22",
+    coniferLight: "#3a4e36",
+    broadleafDark: "#3a362a",
+    broadleafLight: "#665638",
+    trunkColor: "#342e2c",
+    hazeColor: "#928a88",
+    snowLine: 0.82,
+    snowSlopeMax: 0.36,
+    cliffSlope: 0.18,
+    highlandLine: 0.34,
+    treeline: 0.44,
+    strataStrength: 0.65,
+    microGrain: 0.34,
+    hazeStrength: 0.20,
+    coniferRatio: 0.85,
+    snowCapAmount: 0.15,
+  },
+};
+
+export interface MaterialPackOptions {
+  /** Blend factor between procedural T2 splatting (0.0) and tileable texture pack (1.0). */
+  blend?: number;
+  /** Texture repeat density per terrain grid cell (default 0.28). */
+  tileScale?: number;
+}
+
+export type MaterialPackSource =
+  | HTMLImageElement
+  | HTMLCanvasElement
+  | ImageBitmap
+  | ImageData;
 
 type ClampedKey = Exclude<keyof TerrainSceneState, "seed">;
 
@@ -55,16 +256,23 @@ export interface WidgetOptions extends OverlayOptions {
   width?: number;
   height?: number;
   initialState?: Partial<TerrainSceneState>;
+  biome?: BiomePreset;
+  theme?: Partial<BiomeTheme>;
   moduleUrl?: string;
   engine?: EngineFactory;
 }
 
 const FALLBACK_SIZE = { width: 760, height: 480 } as const;
 const STYLE_ID = "dunjourno-widget-style";
+const THEME_FLOAT_COUNT = 46;
 
 interface EngineModule {
   cwrap(name: string, returnType: null, argTypes: string[]): (...args: number[]) => void;
   cwrap(name: string, returnType: "number", argTypes: string[]): (...args: number[]) => number;
+  _malloc(bytes: number): number;
+  _free(ptr: number): void;
+  HEAPU8: Uint8Array;
+  HEAPF32: Float32Array;
   pauseMainLoop?: () => void;
 }
 
@@ -74,6 +282,10 @@ interface EngineCalls {
   setTerrain: (...args: number[]) => void;
   regenerate: (seed: number) => void;
   setView: (timeOfDay: number, meshResolution: number) => void;
+  setBiomePreset: (presetIndex: number) => void;
+  setCustomTheme: (ptr: number, count: number) => void;
+  setMaterialPack: (ptr: number, width: number, height: number, blend: number, tileScale: number) => number;
+  clearMaterialPack: () => void;
   setCameraMode: (interactive: number) => void;
   setZoom: (zoom: number) => void;
   zoomBy: (factor: number) => void;
@@ -93,6 +305,8 @@ export class DunjournoWidget {
   #engine: EngineModule;
   #calls: EngineCalls;
   #state: TerrainSceneState;
+  #biome: BiomePreset | "custom" = "alpine";
+  #theme: BiomeTheme = { ...BIOME_THEMES.alpine };
   #overlays = { showControls: false, showHud: false, interactiveCamera: false };
   #terrainDirty = true;
   #viewDirty = true;
@@ -152,6 +366,10 @@ export class DunjournoWidget {
       setTerrain: engine.cwrap("SetExternalTerrainState", null, Array(6).fill("number")),
       regenerate: engine.cwrap("RegenerateTerrain", null, ["number"]),
       setView: engine.cwrap("SetViewSettings", null, ["number", "number"]),
+      setBiomePreset: engine.cwrap("SetBiomePreset", null, ["number"]),
+      setCustomTheme: engine.cwrap("SetCustomTheme", null, ["number", "number"]),
+      setMaterialPack: engine.cwrap("SetMaterialPackRGBA", "number", ["number", "number", "number", "number", "number"]),
+      clearMaterialPack: engine.cwrap("ClearMaterialPack", null, []),
       setCameraMode: engine.cwrap("SetCameraMode", null, ["number"]),
       setZoom: engine.cwrap("SetCameraZoom", null, ["number"]),
       zoomBy: engine.cwrap("ZoomBy", null, ["number"]),
@@ -165,6 +383,12 @@ export class DunjournoWidget {
 
     this.#state = normalize({ ...DEFAULT_STATE, ...options.initialState });
     this.setOptions(options);
+    if (options.biome) {
+      this.setBiome(options.biome);
+    }
+    if (options.theme) {
+      this.setTheme(options.theme);
+    }
     this.#flush();
 
     this.#observer = new ResizeObserver(() => this.#syncSize());
@@ -173,6 +397,14 @@ export class DunjournoWidget {
 
   get state(): Readonly<TerrainSceneState> {
     return this.#state;
+  }
+
+  get biome(): BiomePreset | "custom" {
+    return this.#biome;
+  }
+
+  get theme(): Readonly<BiomeTheme> {
+    return this.#theme;
   }
 
   setState(patch: Partial<TerrainSceneState>): void {
@@ -199,6 +431,66 @@ export class DunjournoWidget {
       this.#pending = true;
       this.#frame = requestAnimationFrame(() => this.#flush());
     }
+  }
+
+  /** Switches to one of the 6 built-in curated biome presets (instant GPU uniform + tree atlas update). */
+  setBiome(preset: BiomePreset): void {
+    if (this.#destroyed) return;
+    const idx = BIOME_PRESETS.indexOf(preset);
+    if (idx < 0) {
+      console.warn(`[dunjourno] unknown biome preset "${String(preset)}"`);
+      return;
+    }
+    this.#biome = preset;
+    this.#theme = { ...BIOME_THEMES[preset] };
+    this.#calls.setBiomePreset(idx);
+  }
+
+  /**
+   * Applies a custom BiomeTheme (or partial overrides on top of `base` or the active theme).
+   * Designed for JSON theme configs and future material-editor integrations.
+   */
+  setTheme(patch: Partial<BiomeTheme> & { base?: BiomePreset }): void {
+    if (this.#destroyed) return;
+    const { base, ...overrides } = patch;
+    const origin = base && base in BIOME_THEMES ? BIOME_THEMES[base] : this.#theme;
+    const merged: BiomeTheme = { ...origin, ...overrides };
+    this.#biome = "custom";
+    this.#theme = merged;
+
+    const floats = packThemeFloats(merged);
+    const ptr = this.#engine._malloc(floats.byteLength);
+    try {
+      this.#engine.HEAPF32.set(floats, ptr >> 2);
+      this.#calls.setCustomTheme(ptr, THEME_FLOAT_COUNT);
+    } finally {
+      this.#engine._free(ptr);
+    }
+  }
+
+  /**
+   * T3 texture pack hook: binds a custom 3x2 tileable material atlas image/canvas.
+   * Row 0: [meadow, forestFloor, dirt], Row 1: [highland, rock, snow].
+   */
+  setMaterialPack(source: MaterialPackSource, options: MaterialPackOptions = {}): boolean {
+    if (this.#destroyed) return false;
+    const imgData = extractImageData(source);
+    if (!imgData || imgData.width < 3 || imgData.height < 2) return false;
+
+    const blend = options.blend ?? 0.85;
+    const tileScale = options.tileScale ?? 0.28;
+    const ptr = this.#engine._malloc(imgData.data.byteLength);
+    try {
+      this.#engine.HEAPU8.set(imgData.data, ptr);
+      return this.#calls.setMaterialPack(ptr, imgData.width, imgData.height, blend, tileScale) !== 0;
+    } finally {
+      this.#engine._free(ptr);
+    }
+  }
+
+  /** Clears any bound custom texture pack and reverts to pure procedural T2 splatting. */
+  clearMaterialPack(): void {
+    if (!this.#destroyed) this.#calls.clearMaterialPack();
   }
 
   regenerate(seed?: number): number {
@@ -234,12 +526,12 @@ export class DunjournoWidget {
     }
   }
 
-  /** Current camera zoom multiplier relative to auto-fit ViewFit (1.0 = exact fit). */
+  /** Current camera zoom multiplier relative to grid-to-grid cover fit (1.0 = full cover). */
   get zoom(): number {
     return this.#destroyed ? 1.0 : this.#calls.getZoom();
   }
 
-  /** Sets camera zoom multiplier (clamped to 0.25 .. 6.0). Works in both camera modes. */
+  /** Sets camera zoom multiplier (clamped to 1.0 .. 6.0). Works in both camera modes. */
   setZoom(zoom: number): number {
     if (this.#destroyed) return 1.0;
     const [lo, hi] = ZOOM_LIMITS;
@@ -314,6 +606,57 @@ export class DunjournoWidget {
     this.#size = { width: cw, height: ch, pixelRatio };
     this.#calls.setSize(cw, ch, pixelRatio);
   }
+}
+
+function packThemeFloats(t: BiomeTheme): Float32Array {
+  const out = new Float32Array(THEME_FLOAT_COUNT);
+  const colors = [
+    t.meadow,
+    t.forestFloor,
+    t.dirt,
+    t.highland,
+    t.rock,
+    t.snow,
+    t.coniferDark,
+    t.coniferLight,
+    t.broadleafDark,
+    t.broadleafLight,
+    t.trunkColor,
+    t.hazeColor,
+  ];
+  let idx = 0;
+  for (const hex of colors) {
+    const rgb = parseHexColor(hex) ?? [128, 128, 128];
+    out[idx++] = rgb[0] / 255;
+    out[idx++] = rgb[1] / 255;
+    out[idx++] = rgb[2] / 255;
+  }
+  out[idx++] = t.snowLine;
+  out[idx++] = t.snowSlopeMax;
+  out[idx++] = t.cliffSlope;
+  out[idx++] = t.highlandLine;
+  out[idx++] = t.treeline;
+  out[idx++] = t.strataStrength;
+  out[idx++] = t.microGrain;
+  out[idx++] = t.hazeStrength;
+  out[idx++] = t.coniferRatio;
+  out[idx++] = t.snowCapAmount;
+  return out;
+}
+
+function extractImageData(source: MaterialPackSource): ImageData | null {
+  if (source instanceof ImageData) return source;
+  const width = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
+  const height = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
+  if (width <= 0 || height <= 0) return null;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(source, 0, 0, width, height);
+  return ctx.getImageData(0, 0, width, height);
 }
 
 function normalize(state: TerrainSceneState): TerrainSceneState {

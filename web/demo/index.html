@@ -110,7 +110,18 @@
       </div>
 
       <div class="section">
-        <h2>Lighting &amp; Tessellation</h2>
+        <h2>Biome &amp; Lighting</h2>
+        <div class="control">
+          <div class="row"><span>Biome preset</span></div>
+          <select id="biome-preset">
+            <option value="alpine" selected>Alpine</option>
+            <option value="temperate">Temperate</option>
+            <option value="arid">Arid Canyon</option>
+            <option value="tundra">Nordic Tundra</option>
+            <option value="autumn">Autumn Highlands</option>
+            <option value="volcanic">Volcanic</option>
+          </select>
+        </div>
         <div class="control">
           <div class="row"><span>Time of day</span><output data-for="timeOfDay"></output></div>
           <input type="range" name="timeOfDay" min="6.0" max="18.0" step="0.25">

@@ -54,6 +54,25 @@ EMSCRIPTEN_KEEPALIVE void SetViewSettings(float time_of_day, int mesh_resolution
     g_app.set_view_settings(time_of_day, mesh_resolution);
 }
 
+EMSCRIPTEN_KEEPALIVE void SetBiomePreset(int preset_index) {
+    const int clamped = std::clamp(preset_index, 0, dunjourno::core::kBiomePresetCount - 1);
+    g_app.set_biome_preset(static_cast<dunjourno::core::BiomePreset>(clamped));
+}
+
+EMSCRIPTEN_KEEPALIVE void SetCustomTheme(const float* data, int count) {
+    if (!data || count < dunjourno::core::BiomeTheme::kFloatCount) return;
+    g_app.set_theme(dunjourno::core::BiomeTheme::from_floats(data, count));
+}
+
+EMSCRIPTEN_KEEPALIVE int SetMaterialPackRGBA(const uint8_t* rgba, int width, int height,
+                                             float blend, float tile_scale) {
+    return g_app.set_material_pack_rgba(rgba, width, height, blend, tile_scale) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void ClearMaterialPack() {
+    g_app.clear_material_pack();
+}
+
 EMSCRIPTEN_KEEPALIVE void SetCameraMode(int interactive) {
     const bool on = (interactive != 0);
     g_app.set_camera_mode(on);

@@ -1,4 +1,9 @@
-import { DEFAULT_STATE, DunjournoWidget, type TerrainSceneState } from "../widget/dunjourno-widget";
+import {
+  DEFAULT_STATE,
+  DunjournoWidget,
+  type BiomePreset,
+  type TerrainSceneState,
+} from "../widget/dunjourno-widget";
 
 const terrainKeys = [
   "gridSize",
@@ -52,11 +57,18 @@ function syncZoomUi(z = widget.zoom): void {
 function updateStatus(): void {
   const s = widget.state;
   statusEl.textContent =
-    `Seed ${s.seed} · Grid ${s.gridSize}×${s.gridSize} · Coverage ${Math.round(s.terrainCoverage * 100)}% · ` +
-    `Erosion ${Math.round(s.erosionDropsK)}k droplets · Subdiv ${s.meshResolution}× · Zoom ${widget.zoom.toFixed(2)}×`;
+    `Biome ${widget.biome} · Seed ${s.seed} · Grid ${s.gridSize}×${s.gridSize} · ` +
+    `Coverage ${Math.round(s.terrainCoverage * 100)}% · ` +
+    `Erosion ${Math.round(s.erosionDropsK)}k · Subdiv ${s.meshResolution}× · Zoom ${widget.zoom.toFixed(2)}×`;
 }
 syncZoomUi();
 updateStatus();
+
+document.querySelector<HTMLSelectElement>("#biome-preset")!.addEventListener("change", (ev) => {
+  const preset = (ev.currentTarget as HTMLSelectElement).value as BiomePreset;
+  widget.setBiome(preset);
+  updateStatus();
+});
 
 // Live view sliders (sun lighting & tessellation) update continuously while dragging.
 for (const key of liveViewKeys) {
